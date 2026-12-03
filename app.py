@@ -9,6 +9,9 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from backend import run_travel_agent
 
+import nest_asyncio
+nest_asyncio.apply()
+
 app = FastAPI(
     title="AI Travel Planner",
     description="Create a personalized travel plan.",

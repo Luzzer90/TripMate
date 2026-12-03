@@ -21,10 +21,14 @@ from psycopg.rows import dict_row
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.postgres import PostgresSaver
 
+
 from langchain_core.messages import AnyMessage, SystemMessage, HumanMessage, AIMessage
+from langgraph.graph.message import add_messages
 from langchain_groq import ChatGroq
 from tools.flight_tool import search_flights
-from tools.tavily_tool import tavily_search
+# from tools.tavily_tool import tavily_search
+from tools.mcp_client_test import tavily_mcp_search
+import asyncio
 
 def get_postgres_connection():
     database_url = os.getenv("DATABASE_URL")
@@ -86,7 +90,8 @@ def hotel_agent(state: TravelState) -> TravelState:
     user_query = state.get("user_query", "")
     
     # Search for hotels using the tavily_tool
-    hotel_results = tavily_search(user_query)
+    # hotel_results = tavily_search(user_query)
+    hotel_results = asyncio.run(tavily_mcp_search(user_query))
     
     return {
         "hotel_results": hotel_results,
