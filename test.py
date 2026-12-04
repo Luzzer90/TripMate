@@ -4,7 +4,8 @@ from tools.tavily_tool import tavily_search
 from tools.flight_tool import search_flights
 from backend import run_travel_agent"""
 import asyncio
-from tools.mcp_client_test import get_all_tools,tavily_mcp_search
+# from tools.mcp_client_test import get_all_tools,tavily_mcp_search
+from tools.mcp_client import get_all_tools
 """tavily search is a function that takes a query and an optional limit parameter, 
 and returns the search results from the Tavily API. 
 The results are formatted as a string with each result on a new line, 
@@ -24,5 +25,5 @@ print(f"\nFinal Answer:\n{results['answer']}\n")"""
 
 if __name__ == "__main__":
     query = "latest news about ai"
-    result = asyncio.run(tavily_mcp_search(query))
+    result = asyncio.run(get_all_tools())
     print(result)
