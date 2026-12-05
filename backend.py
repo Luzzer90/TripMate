@@ -222,6 +222,32 @@ def hotel_agent(state: dict[str, Any]) -> dict[str, Any]:
         # "llm_call": state.get("llm_call", 0) + 1
     }
 
+def budget_agent(state: dict[str, Any]) -> dict[str, Any]:
+
+    prompt f"""
+    This is a realistic budget agent based on flight and hotel results.
+    user_query:{state.get("user_query","")}
+    Trip_constraints:{state.get("trip_constraints","")}
+    "hotel_results": {state.get("hotel_results","")}
+    "flight_results":{state.get("flight_results","")}
+
+    return:
+    1. estimatred cost catagory
+    2. budget risk areas
+    3. money saving suggestions
+    4. overall feasibility
+
+
+    """
+
+    response = llm.invoke([
+        SystemMessage(content="you are a tavel budget planner assistant"),
+        HumanMessage(content=prompt)
+    ])
+    return{
+        "budget_results": response.content,
+        "messages": [AIMessage(content=f"budget results fetched:\n{budget_results}")],
+    }
 
 def selected_agent_worker(state: dict[str, Any]) -> dict[str, Any]:
     agent_name = state["agent_name"]
@@ -308,12 +334,14 @@ def final_agent(state: TravelState) -> TravelState:
 graph = StateGraph(TravelState)
 graph.add_node("supervisor", supervisor_guardRail_agent)
 graph.add_node("selected_agent_worker", selected_agent_worker)
+graph.add_node("budget_agent", budget_agent)
 graph.add_node("itinerary_agent", itinerary_agent)
 graph.add_node("final_agent", final_agent)
 
 graph.add_edge(START, "supervisor")
 graph.add_conditional_edges("supervisor", route_after_supervisor)
-graph.add_edge("selected_agent_worker", "itinerary_agent")
+graph.add_edge("selected_agent_worker", "budget_agent")
+graph.add_edge("budget_agent", "itinerary_agent")
 graph.add_edge("itinerary_agent", "final_agent")    
 graph.add_edge("final_agent", END)
 
