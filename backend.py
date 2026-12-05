@@ -22,7 +22,7 @@ from psycopg.rows import dict_row
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.types import Send
+from langgraph.types import Send, Command , interrupt
 
 from langchain_core.messages import AnyMessage, SystemMessage, HumanMessage, AIMessage
 from langchain_groq import ChatGroq
@@ -75,9 +75,10 @@ class TravelState(TypedDict):
 KNOWN_AGENTS = {
     "flight_agent",
     "hotel_agent",
+    "budget_agent",
     "itinerary_agent"
 }
-AGENT_ORDER = ["flight_agent", "hotel_agent", "itinerary_agent"]
+AGENT_ORDER = ["flight_agent", "hotel_agent", "budget_agent","itinerary_agent"]
 
 
 def _invoke_json(messages: list[AnyMessage], context: str) -> dict[str, Any]:
@@ -224,7 +225,7 @@ def hotel_agent(state: dict[str, Any]) -> dict[str, Any]:
 
 def budget_agent(state: dict[str, Any]) -> dict[str, Any]:
 
-    prompt f"""
+    prompt = f"""
     This is a realistic budget agent based on flight and hotel results.
     user_query:{state.get("user_query","")}
     Trip_constraints:{state.get("trip_constraints","")}
@@ -246,7 +247,7 @@ def budget_agent(state: dict[str, Any]) -> dict[str, Any]:
     ])
     return{
         "budget_results": response.content,
-        "messages": [AIMessage(content=f"budget results fetched:\n{budget_results}")],
+        "messages": [AIMessage(content=f"Budget results fetched:\n{response.content}")],
     }
 
 def selected_agent_worker(state: dict[str, Any]) -> dict[str, Any]:
@@ -296,11 +297,46 @@ def itinerary_agent(state: TravelState) -> TravelState:
     """
     response = llm.invoke([SystemMessage(content="You are a travel planning assistant."), HumanMessage(content=prompt)])
 
+    approval_request = (
+        "Please review the generated draft ininerary. Approve it to create the"
+        " final polish plan, or provide feedback."
+    )
+
     return {
         "itinerary": response.content,
-        "messages": [response],
+        "approval_request": approval_request,
+        "messages": [AIMessage(content=f"Itinerary generated:\n{response.content}")],
         "llm_call": state.get("llm_call", 0) + 1
     }
+
+# HITL agent for initnerary approval
+
+def human_approval_agent(state: TravelState)-> TravelState:
+    review = interrupt(
+        {
+            "question": "Do you approve this itinerary?",
+            "draft_itinerary": state.get("itinerary",""),
+            "approval_request": state.get("approval_request", ""),
+            "selected_agents": state.get("selected_agents",[]),
+            "supervisor_reasoning": state.get("supervisor_reasoning",""),
+            "expected_response":{
+                "approved": True,
+                "feedback":""
+            },
+        }
+    )
+    if not isinstance(review, dict):
+        raise ValueError("Approval response must be an object.")
+    approved = review.get("approved")
+    human_feedback = review.get("feedback", "")
+    if not isinstance(approved, bool) or not isinstance(human_feedback, str):
+        raise ValueError("Approval response must contain a boolean 'approved' and string 'feedback'.")
+
+    return{
+        "approved": approved,
+        "human_feedback": human_feedback.strip(),
+    }
+
 
 def final_agent(state: TravelState) -> TravelState:
     """
@@ -308,12 +344,24 @@ def final_agent(state: TravelState) -> TravelState:
     Args:
         state (TravelState): The current state of the travel planning process.
     """
-            
+    if state.get("approved", False):
+        review_instructions = "The user approved the draft itinerary. Prepare the final plan."
+    else:
+        feedback = state.get("human_feedback", "").strip()
+        review_instructions = (
+            f"The user requested changes. Apply this feedback: {feedback}"
+            if feedback
+            else "The user requested changes. Improve the draft itinerary."
+        )
+
     prompt = f"""Compile a final travel plan based on the following 
+    Review instructions: {review_instructions}
     user query: {state.get("user_query", "")}
+    Supervisor Constraints: {state.get("trip_constraints", "")}
     flight results: {state.get("flight_results", "")}
     hotel results: {state.get("hotel_results", "")}
-    itinerary: {state.get("itinerary", "")}
+    budget results: {state.get("budget_results", "")}
+    draft itinerary: {state.get("itinerary", "")}
     format the final plan in a clear and concise manner, highlighting key details and recommendations.
     1. trip summary
     2. flight details
@@ -326,6 +374,7 @@ def final_agent(state: TravelState) -> TravelState:
     response = llm.invoke([SystemMessage(content="You are a travel planning assistant."), HumanMessage(content=prompt)])
     return {
         "messages": [response],
+        "final_response": str(response.content),
         "llm_call": state.get("llm_call", 0) + 1
     }
 
@@ -336,13 +385,15 @@ graph.add_node("supervisor", supervisor_guardRail_agent)
 graph.add_node("selected_agent_worker", selected_agent_worker)
 graph.add_node("budget_agent", budget_agent)
 graph.add_node("itinerary_agent", itinerary_agent)
+graph.add_node("human_approval_agent", human_approval_agent)
 graph.add_node("final_agent", final_agent)
 
 graph.add_edge(START, "supervisor")
 graph.add_conditional_edges("supervisor", route_after_supervisor)
 graph.add_edge("selected_agent_worker", "budget_agent")
 graph.add_edge("budget_agent", "itinerary_agent")
-graph.add_edge("itinerary_agent", "final_agent")    
+graph.add_edge("itinerary_agent", "human_approval_agent")
+graph.add_edge("human_approval_agent", "final_agent")
 graph.add_edge("final_agent", END)
 
 # postgres saver for state graph
@@ -358,7 +409,42 @@ travel_graph = graph.compile(checkpointer=checkpoint)
 
 # function for fastapi 
 
-def run_travel_agent(user_input:str, tread_id:str|None=None) -> dict:
+def _format_travel_result(result: dict[str, Any], thread_id: str) -> dict[str, Any]:
+    interrupts = result.get("__interrupt__", ())
+    if interrupts:
+        approval_request = interrupts[0].value
+        return {
+            "thread_id": thread_id,
+            "status": "awaiting_approval",
+            "answer": approval_request["question"],
+            "approval_request": approval_request,
+            "flight_results": result.get("flight_results", ""),
+            "hotel_results": result.get("hotel_results", ""),
+            "budget_results": result.get("budget_results", ""),
+            "itinerary": result.get("itinerary", ""),
+            "llm_call_count": result.get("llm_call", 0),
+        }
+
+    messages = result.get("messages", [])
+    answer = result.get("final_response")
+    if not isinstance(answer, str) or not answer:
+        if not messages:
+            raise RuntimeError("Travel graph completed without a response.")
+        answer = str(messages[-1].content)
+    return {
+        "thread_id": thread_id,
+        "status": "completed",
+        "answer": answer,
+        "approval_request": None,
+        "flight_results": result.get("flight_results", ""),
+        "hotel_results": result.get("hotel_results", ""),
+        "budget_results": result.get("budget_results", ""),
+        "itinerary": result.get("itinerary", ""),
+        "llm_call_count": result.get("llm_call", 0),
+    }
+
+
+def run_travel_agent(user_input: str, tread_id: str | None = None) -> dict[str, Any]:
     """
     Run the travel agent with the given user input.
 
@@ -390,13 +476,17 @@ def run_travel_agent(user_input:str, tread_id:str|None=None) -> dict:
         },
         config=config
     )
-    final_answer = result["messages"][-1].content 
-    
-    return {
-        "thread_id": tread_id,
-        "answer": final_answer,
-        "flight_results": result.get("flight_results", ""),
-        "hotel_results": result.get("hotel_results", ""),
-        "itinerary": result.get("itinerary", ""),
-        "llm_call_count": result.get("llm_call", 0),
-    }
+    return _format_travel_result(result, tread_id)
+
+
+def resume_travel_agent(
+    thread_id: str,
+    approved: bool,
+    feedback: str = "",
+) -> dict[str, Any]:
+    config = {"configurable": {"thread_id": thread_id}}
+    result = travel_graph.invoke(
+        Command(resume={"approved": approved, "feedback": feedback}),
+        config=config,
+    )
+    return _format_travel_result(result, thread_id)
