@@ -110,11 +110,11 @@ def supervisor_guardRail_agent(state: TravelState)-> TravelState:
     guardrail_result = _invoke_json(
         [
             SystemMessage(content="""Classify whether the user request is travel-related.
-Allow travel planning and travel information such as flights, hotels, budgets, visas,
-transportation, sightseeing, food, packing, and itineraries. Block unrelated requests
-and requests for harmful or illegal instructions. Do not block valid travel requests
-just because details are missing.
-Return only a JSON object with boolean "allowed" and string "reason" fields."""),
+    Allow travel planning and travel information such as flights, hotels, budgets, visas,
+    transportation, sightseeing, food, packing, and itineraries. Block unrelated requests
+    and requests for harmful or illegal instructions. Do not block valid travel requests
+    just because details are missing.
+    Return only a JSON object with boolean "allowed" and string "reason" fields."""),
             HumanMessage(content=query),
         ],
         "Guardrail",
@@ -135,15 +135,15 @@ Return only a JSON object with boolean "allowed" and string "reason" fields.""")
     supervisor_result = _invoke_json(
         [
             SystemMessage(content="""You are the supervisor of a travel-planning system.
-Select only the implemented specialist agents needed for the request:
-- flight_agent: flights, airports, airlines, routes, or airfare
-- hotel_agent: hotels, accommodation, neighborhoods, or places to stay
-itinerary_agent is always included by the application.
-Return only a JSON object matching this shape:
-{"selected_agents":["flight_agent","hotel_agent"],
- "trip_constraints":{"destination":"","origin":"","duration":"","budget":"",
- "travel_style":"","special_preference":[]},
- "reasoning":""}"""),
+    Select only the implemented specialist agents needed for the request:
+    - flight_agent: flights, airports, airlines, routes, or airfare
+    - hotel_agent: hotels, accommodation, neighborhoods, or places to stay
+    itinerary_agent is always included by the application.
+    Return only a JSON object matching this shape:
+    {"selected_agents":["flight_agent","hotel_agent"],
+     "trip_constraints":{"destination":"","origin":"","duration":"","budget":"",
+     "travel_style":"","special_preference":[]},
+     "reasoning":""}"""),
             HumanMessage(content=query),
         ],
         "Supervisor",
@@ -189,7 +189,7 @@ def flight_agent(state: dict[str, Any]) -> dict[str, Any]:
 
     Args:
         state: The selected agent's input.
-"""
+    """
     # Extract the user's query from the state
     user_query = state.get("user_query", "")
     
