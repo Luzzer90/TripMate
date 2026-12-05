@@ -24,10 +24,15 @@ from langgraph.graph.message import add_messages
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.types import Send
 
+
 from langchain_core.messages import AnyMessage, SystemMessage, HumanMessage, AIMessage
+from langgraph.graph.message import add_messages
 from langchain_groq import ChatGroq
-from tools.flight_tool import search_flights
-from tools.tavily_tool import tavily_search
+# from tools.flight_tool import search_flights
+# from tools.tavily_tool import tavily_search
+from tools.mcp_client import tavily_mcp_search,aviation_mcp_call
+
+import asyncio
 
 def get_postgres_connection():
     database_url = os.getenv("DATABASE_URL")
@@ -183,6 +188,15 @@ Return only a JSON object matching this shape:
 
 # flight agent
 
+# def flight_agent(state: TravelState) -> TravelState:
+#     """
+#     Flight agent that searches for flights based on the user's query.
+
+#     Args:
+#         state (TravelState): The current state of the travel planning process.
+# """
+#     # Extract the user's query from the state
+#     user_query = state.get("user_query", "")
 def flight_agent(state: dict[str, Any]) -> dict[str, Any]:
     """
     Flight agent that searches for flights based on the user's query.
@@ -193,14 +207,59 @@ def flight_agent(state: dict[str, Any]) -> dict[str, Any]:
     # Extract the user's query from the state
     user_query = state.get("user_query", "")
     
-    # Search for flights using the flight_tool
-    flight_results = search_flights(user_query)
+#     # Search for flights using the flight_tool
+#     flight_results = search_flights(user_query)
     
+    
+#     return {
+#         "flight_results": flight_results,
+#         "messages": [AIMessage(content=f"Flight search results fetched:\n{flight_results}")],
+#         # "llm_call": state.get("llm_call", 0) + 1
+#     }
+
+FLIGHT_AGENT_PROMPT = """
+you are a travel flight expart
+user Query : {query}
+Airport Information : {airport_data}
+Airline Infromation : {airline_data}
+Generate:
+1. likely departure airport
+2. likely arrival airport
+3. Airline serving this route
+4. flight duration
+5.peak season pricing waring
+booking advice
+
+return concise travel guidance
+"""
+
+# flight agent
+def flight_agent(state:TravelState) -> TravelState:
+   
+    user_query = state.get("user_query", "")
+
+    try:
+        airports = asyncio.run(aviation_mcp_call("list_airports"))
+        airlines = asyncio.run(aviation_mcp_call("list_airlines"))
+
+        prompt = FLIGHT_AGENT_PROMPT.format(
+            query=user_query,
+            airport_data=str(airports)[:3000],
+            airline_data=str(airlines)[:3000]
+        )
+        response = llm.invoke({
+            "messages":[
+                SystemMessage(content="you are an expert travel flight planner"),
+                HumanMessage(content=prompt)
+            ]
+        })
+        flight_data = response.content
+    except Exception as e:
+        flight_data = "not available"
     
     return {
-        "flight_results": flight_results,
-        "messages": [AIMessage(content=f"Flight search results fetched:\n{flight_results}")],
-        # "llm_call": state.get("llm_call", 0) + 1
+        "flight_results": flight_data,
+        "messages": [AIMessage(content=f"Flight search results fetched:\n{flight_data}")],
     }
 
 def hotel_agent(state: dict[str, Any]) -> dict[str, Any]:
@@ -214,7 +273,8 @@ def hotel_agent(state: dict[str, Any]) -> dict[str, Any]:
     user_query = state.get("user_query", "")
     
     # Search for hotels using the tavily_tool
-    hotel_results = tavily_search(user_query)
+    # hotel_results = tavily_search(user_query)
+    hotel_results = asyncio.run(tavily_mcp_search(user_query))
     
     return {
         "hotel_results": hotel_results,
